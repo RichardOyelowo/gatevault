@@ -1,4 +1,4 @@
-# <img src="images/brown_logo.svg">
+# <img src="https://raw.githubusercontent.com/RichardOyelowo/gatevault/main/images/brown_logo.png">
 
 <p align="center">
   <a href="https://pypi.org/project/richard-gatevault/"><img src="https://img.shields.io/pypi/v/richard-gatevault?color=8B4513&label=pypi&style=flat-square"></a>
@@ -66,6 +66,7 @@ pip install richard-gatevault
 - [Login Flow](#login-flow)
   - [Sync Login](#sync-login)
   - [Async Login](#async-login)
+  - [Refreshing Tokens](#refreshing-tokens)
 - [Protecting Routes](#protecting-routes)
   - [Sync Protection](#sync-protection)
   - [Async Protection](#async-protection)
@@ -420,10 +421,13 @@ print(payload)
 #   "user_id": 42,
 #   "exp": 1234567890,
 #   "type": "access",
+#   "jti": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
 #   "role": "admin",
 #   "org_id": 7
 # }
 ```
+
+Every token also carries a `jti` claim, a random UUID generated at signing time. It's what keeps two tokens issued in the same second from being byte-identical, which matters most when you're rotating refresh tokens back to back. You don't need to do anything to get it, it's there on every token gatevault creates.
 
 ```python
 @gate.protected
@@ -572,6 +576,58 @@ print(tokens)
 ```
 
 > **Important:** Always match the method to your `get_user` type. Calling `async_login` with a sync `get_user` raises `TypeError` because you cannot `await` a plain value. Calling `login` with an async `get_user` returns a coroutine object instead of a user authentication will silently fail. When in doubt, check whether your `get_user` is `async def`.
+
+---
+
+### Refreshing Tokens
+
+`OAuthHandler` ships with `async_refresh` so you don't have to hand roll the rotation logic yourself. Pass it a refresh token and it gives you back a brand new access and refresh pair.
+
+```python
+tokens = await oauth.async_refresh(refresh_token)
+
+print(tokens)
+# {
+#     "access_token": "eyJhbGci...",
+#     "refresh_token": "eyJhbGci...",
+#     "token_type": "bearer"
+# }
+```
+
+`async_refresh` does the following in order:
+
+1. Decodes the token raises `TokenExpiredError`, `TokenDecodeError`, or `InvalidTokenError` on failure
+2. Checks the `type` claim raises `InvalidTokenError` if it's not `"refresh"` an access token can never be used here
+3. If you passed `get_user_by_id` at setup, looks the user up and raises `InvalidCredentialsError` if they no longer exist
+4. Issues a fresh access token and a fresh refresh token every call rotates, the old refresh token is never handed back out again
+
+To enable the user lookup step, pass `get_user_by_id` alongside `get_user` when you build the handler:
+
+```python
+async def get_user_by_id(user_id: str):
+    result = await db.execute(select(User).where(User.id == user_id))
+    return result.scalar_one_or_none()
+
+oauth = OAuthHandler(token_manager=tm, get_user=get_user, get_user_by_id=get_user_by_id)
+```
+
+`get_user_by_id` is optional. Leave it out and `async_refresh` trusts the `user_id` already signed into the token, no database round trip. Pass it if you need to catch a deleted or deactivated account before handing out a new token pair.
+
+Wire it up behind a route the same way you do login:
+
+```python
+@auth_router.post("/refresh")
+async def refresh(data: RefreshRequest, oauth: OAuthHandler = Depends(get_oauth)):
+    try:
+        tokens = await oauth.async_refresh(data.refresh_token)
+    except (TokenExpiredError, TokenDecodeError, InvalidTokenError, InvalidCredentialsError):
+        raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
+    return tokens
+```
+
+Same enumeration rule applies here as it does on login. Don't tell the caller whether the token was expired, malformed, or belonged to a deleted user, collapse it to one generic message.
+
+`async_refresh` handles rotation for you but it does not track tokens anywhere. If you want reuse detection (catching a stolen refresh token that gets used twice) you still need a store of your own, see [Token Refresh & Rotation](#token-refresh--rotation) below for that pattern.
 
 ---
 
@@ -1498,7 +1554,9 @@ except UnauthorizedError:
 
 ## Token Refresh & Rotation
 
-gatevault creates tokens on demand but does not manage storage or invalidation that lives in your application. Without a refresh token store, a stolen refresh token is valid until it naturally expires, potentially days later.
+`OAuthHandler.async_refresh` (see [Refreshing Tokens](#refreshing-tokens)) already handles the core rotation step for you, decode, type check, issue a new pair. What it does not do is track tokens anywhere. Without a store of your own, a stolen refresh token is still valid until it naturally expires, potentially days later, and there's no way to tell a legitimate refresh apart from a replayed stolen one.
+
+This section covers building that store yourself, for when you want reuse detection on top of the rotation gatevault already gives you.
 
 ### Why you need a refresh token store
 
@@ -1519,6 +1577,8 @@ CREATE TABLE refresh_tokens (
 ```
 
 ### Full rotation pattern
+
+This works directly off `TokenManager` rather than `async_refresh`, because the reuse check has to happen before you decide whether to hand out a new pair at all, not after.
 
 ```python
 from gatevault import TokenExpiredError, InvalidTokenError, TokenDecodeError
@@ -1621,17 +1681,19 @@ except InvalidCredentialsError:
 
 ---
 
-### `OAuthHandler(token_manager, get_user)`
+### `OAuthHandler(token_manager, get_user, get_user_by_id=None)`
 
 | Parameter | Type | Description |
 |---|---|---|
 | `token_manager` | `TokenManager` | Configured TokenManager instance. |
-| `get_user` | `Callable[[str], Any \| None]` | User lookup function. Sync or async. Must return object with `id` and `hashed_password`, or `None`. |
+| `get_user` | `Callable[[str], Any \| None]` | User lookup function by username/email. Sync or async. Must return object with `id` and `hashed_password`, or `None`. |
+| `get_user_by_id` | `Callable[[Any], Awaitable[Any \| None]] \| None` | Optional user lookup by ID, used only by `async_refresh`. Leave as `None` to skip the DB check and trust the token's `user_id` claim. |
 
 | Method | Returns | Description |
 |---|---|---|
 | `login(username, password)` | `dict` | Authenticates synchronously. Use when `get_user` is a regular function. Returns `{"access_token", "refresh_token", "token_type"}`. |
 | `async_login(username, password)` | `Coroutine[dict]` | Authenticates asynchronously. Use when `get_user` is `async def`. Must be called with `await`. |
+| `async_refresh(refresh_token)` | `Coroutine[dict]` | Verifies a refresh token and returns a rotated `{"access_token", "refresh_token", "token_type"}` pair. Raises `TokenExpiredError`, `TokenDecodeError`, or `InvalidTokenError` on a bad or wrong-type token, `InvalidCredentialsError` if `get_user_by_id` is set and finds nothing. |
 
 ---
 
@@ -1702,7 +1764,7 @@ A wrong password is an expected outcome, not an exceptional one. The caller deci
 
 ## Known Limitations
 
-- Refresh token invalidation is not built in you need a database or cache to track and revoke issued refresh tokens
+- `async_refresh` rotates tokens but does not track or revoke them you still need a database or cache if you want reuse detection or the ability to log a user out from the server side
 - Only HS256 (symmetric signing) is supported RS256 (asymmetric keypair) is not yet available
 - No built-in rate limiting on login attempts implement at the application or infrastructure level
 
@@ -1710,6 +1772,7 @@ A wrong password is an expected outcome, not an exceptional one. The caller deci
 
 ## Future Improvements
 
+- A sync `refresh` counterpart to `async_refresh` for apps not on an async ORM
 - RS256 support for asymmetric key signing
 - Built-in token blocklist interface for revocation
 - Role-based access control helpers on `GateVault`
@@ -1736,3 +1799,4 @@ Apache 2.0 see [LICENSE](./LICENSE) for details.
 
 ---
 **Built by Richard for the love of development.**
+
