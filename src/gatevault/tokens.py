@@ -1,4 +1,5 @@
 import jwt
+import uuid
 import warnings
 from .warnings import ShortKeyWarning
 from datetime import datetime, timezone, timedelta
@@ -102,6 +103,7 @@ class TokenManager:
             "user_id": encoded_user_id,
             "exp": datetime.now(timezone.utc) + exp,
             "type": token_type,
+            "jti": str(uuid.uuid4()),
             **kwargs
         }
         return jwt.encode(payload, self.secret_key, "HS256")
