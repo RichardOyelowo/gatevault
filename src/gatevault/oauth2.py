@@ -1,6 +1,12 @@
-from .tokens import TokenManager
+from .exceptions import (
+    GuardError,
+    InvalidCredentialsError,
+    InvalidTokenError,
+    UnauthorizedError,
+)
 from .hashing import verify_password
-from .exceptions import GuardError, InvalidCredentialsError, UnauthorizedError
+from .tokens import TokenManager, UserID
+from typing import Callable, Optional, Awaitable
 
 
 class OAuthHandler:
@@ -38,9 +44,12 @@ class OAuthHandler:
         tokens = await handler.async_login("john@example.com", "mypassword")
     """
 
-    def __init__(self, token_manager: TokenManager, get_user) -> None:
+    def __init__(
+        self, token_manager: TokenManager, get_user, get_user_by_id: Optional[Callable[[UserID], Awaitable[object]]] = None
+    ) -> None:
         self.token_manager = token_manager
         self.get_user = get_user
+        self.get_user_by_id = get_user_by_id
 
     def login(self, username: str, password: str) -> dict:
         """Authenticate a user and return access and refresh tokens.
@@ -73,7 +82,7 @@ class OAuthHandler:
             data = {
                 "access_token": self.token_manager.create_access_token(user.id),
                 "refresh_token": self.token_manager.create_refresh_token(user.id),
-                "token_type": "bearer"
+                "token_type": "bearer",
             }
         except Exception as e:
             raise GuardError("invalid user id or token_manager error") from e
@@ -110,8 +119,37 @@ class OAuthHandler:
             data = {
                 "access_token": self.token_manager.create_access_token(user.id),
                 "refresh_token": self.token_manager.create_refresh_token(user.id),
-                "token_type": "bearer"
+                "token_type": "bearer",
             }
         except Exception as e:
             raise GuardError("invalid user id or token_manager error") from e
         return data
+
+    async def async_refresh(self, refresh_token: str) -> dict:
+        """Exchange a valid, non-expired refresh token for a new token pair.
+
+        Rotates the refresh token on every call — the returned refresh_token
+        replaces the one passed in.
+
+        Raises:
+            TokenExpiredError, TokenDecodeError, InvalidTokenError: from decode_token,
+                or if the token's type claim is not "refresh".
+            InvalidCredentialsError: if get_user_by_id is set and returns no user.
+        """
+        payload = self.token_manager.decode_token(refresh_token)
+
+        if payload.get("type") != "refresh":
+            raise InvalidTokenError("token is not a refresh token")
+
+        user_id = payload["user_id"]
+
+        if self.get_user_by_id:
+            user = await self.get_user_by_id(user_id)
+            if not user:
+                raise InvalidCredentialsError("no user found")
+
+        return {
+            "access_token": self.token_manager.create_access_token(user_id),
+            "refresh_token": self.token_manager.create_refresh_token(user_id),
+            "token_type": "bearer",
+        }
