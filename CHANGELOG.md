@@ -2,6 +2,18 @@
 
 All notable changes to gatevault are documented here.
 
+## [1.1.1] - 2026-12-28
+
+### Fixed
+
+- The LICENSE file was committed as a dotfile, so it was missing from the wheel and GitHub could not detect the license. It is now `LICENSE` at the repository root and ships with the package.
+- The tamper tests appended bytes to the signature, which newer PyJWT rejects as malformed base64 before verifying, so they raised `TokenDecodeError` instead of `InvalidTokenError`. They now swap in a signature produced under a different key, which is what a real forgery looks like.
+
+### Changed
+
+- CI tests on Python 3.9 through 3.13 and builds the wheel on every push. Python 3.13 is listed in the classifiers.
+- README cut to the core API, quick start, security guide, and reference. The per-feature guide and the FastAPI, Flask, and Django integrations moved to `docs/`.
+
 ## [1.1.0] - 2026-07-27
 
 ### Added
