@@ -13,6 +13,14 @@ users_test = {"Richard": MockUser(1, hash_password("richard's-password"))}
   
 tm = TokenManager("this-should-be-at-least-32bytes-long-for-security", 15, 7)
 gate = GateVault(tm)
+other_tm = TokenManager("a-different-key-also-at-least-32-bytes-long", 15, 7)
+
+
+def forge_signature(token: str) -> str:
+    """Swap the signature for one made under a different key, keeping valid base64."""
+    header, payload, _ = token.split(".")
+    _, _, foreign_sig = other_tm.create_access_token(1).split(".")
+    return f"{header}.{payload}.{foreign_sig}"
 
 
 # ------------- Sync Testing ------------------
@@ -61,7 +69,7 @@ def test_tampered_token():
     token = handler.login("Richard", "richard's-password")["access_token"]
 
     with pytest.raises(UnauthorizedError):
-        payload = get_info(token=token + "added_error")
+        payload = get_info(token=forge_signature(token))
 
 
 def test_malformed_token():
@@ -122,7 +130,7 @@ async def test_tampered_token_async():
     acess_token = tokens["access_token"]
 
     with pytest.raises(UnauthorizedError):
-        payload = await async_get_info(token=acess_token + "added_error")
+        payload = await async_get_info(token=forge_signature(acess_token))
 
 
 @pytest.mark.asyncio

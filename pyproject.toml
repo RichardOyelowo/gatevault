@@ -14,6 +14,7 @@ exclude = [
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [project]
 name = "richard-gatevault"
@@ -30,6 +31,7 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "License :: OSI Approved :: Apache Software License",
     "Intended Audience :: Developers",
     "Topic :: Security",
@@ -41,4 +43,5 @@ dev = ["pytest", "pytest-asyncio"]
 [project.urls]
 Homepage = "https://github.com/RichardOyelowo/gatevault"
 Repository = "https://github.com/RichardOyelowo/gatevault"
-Documentation = "https://github.com/RichardOyelowo/gatevault?tab=readme-ov-file#table-of-contents"
+Documentation = "https://github.com/RichardOyelowo/gatevault#readme"
+Changelog = "https://github.com/RichardOyelowo/gatevault/blob/main/CHANGELOG.md"

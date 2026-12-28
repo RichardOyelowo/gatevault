@@ -5,6 +5,18 @@ from gatevault.tokens import TokenManager, normalize_user_id
 
 
 tm = TokenManager("very-secret-key-preffered-to-be-up-to-32bytes", 15, 7)
+other_tm = TokenManager("a-different-key-also-at-least-32-bytes-long", 15, 7)
+
+
+def forge_signature(token: str) -> str:
+    """Keep the header and payload, replace the signature with one made under another key.
+
+    The result is well formed base64 so PyJWT reaches signature verification
+    instead of failing earlier as a malformed token.
+    """
+    header, payload, _ = token.split(".")
+    _, _, foreign_sig = other_tm.create_access_token(10).split(".")
+    return f"{header}.{payload}.{foreign_sig}"
 
 def test_create_access_token():
     token = tm.create_access_token(10)
@@ -105,7 +117,7 @@ def test_token_expired_error():
 
 
 def test_invalid_token_error():
-    token = tm.create_access_token(10) + "tampered"
+    token = forge_signature(tm.create_access_token(10))
 
     with pytest.raises(InvalidTokenError):
         tm.decode_token(token)
