@@ -34,7 +34,7 @@ jobs:
       # always stays on svg
       - name: Swap logo to absolute png for PyPI build
         run: |
-          sed -i -E 's#<img src="images/[a-zA-Z]+_logo\.svg">#<img src="https://raw.githubusercontent.com/RichardOyelowo/gatevault/main/images/brown_logo.png">#' README.md
+          sed -i -E 's#(raw.githubusercontent.com/RichardOyelowo/gatevault/main/images/[a-z]+_logo)\.svg#\1.png#' README.md
 
       - name: Build package
         run: python -m build
